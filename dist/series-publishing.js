@@ -71,8 +71,8 @@ async function publishSeriesDraft(draft, status) {
   return (await creatorRequest('catalog',document)).series;
 }
 
-function publishedDraft(entry) {
-  return {...entry,coverUrl:entry.cover,chapters:entry.chapters.map(chapter=>({...chapter,images:chapter.images.join('\n'),pages:[]}))};
+function publishedDraft({cover, chapters, ...entry}) {
+  return {...entry,coverUrl:cover,chapters:chapters.map(chapter=>({...chapter,images:chapter.images.join('\n'),pages:[]}))};
 }
 
 const escapeCatalogHtml = value => String(value).replace(/[&<>"']/g, character=>({
