@@ -169,8 +169,8 @@ async function renderCreator(container) {
 
   function openDraft(draft) {
     activeId = draft?.id;
-    cover = draft?.cover;
-    coverUrl = draft?.coverUrl || '';
+    cover = draft?.cover instanceof Blob ? draft.cover : undefined;
+    coverUrl = draft?.coverUrl || (typeof draft?.cover === 'string' ? draft.cover : '') || '';
     form.reset();
     chapterList.replaceChildren();
     message.textContent = '';
