@@ -40,11 +40,45 @@ async function login(request, env) {
   return json({ signedIn: true }, 200, { 'Set-Cookie': cookie(session + '.' + hex, lifetime) });
 }
 
+async function homepageLayout(request, env) {
+  if (!env.DB) return json({error:'Layout storage is unavailable.'},503);
+  if (request.method === 'GET') {
+    const table = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='homepage_layout'").first();
+    if (!table) return json({slides:[]});
+    const stored = await env.DB.prepare('SELECT slides FROM homepage_layout WHERE id=1').first();
+    return json({slides:stored ? JSON.parse(stored.slides) : []});
+  }
+  if (request.method !== 'POST') return json({error:'Method not allowed.'},405);
+  if (request.headers.get('Origin') !== new URL(request.url).origin) return json({error:'Invalid request origin.'},403);
+  if (!await signedIn(request, env.CREATOR_PASSWORD)) return json({error:'Sign in as creator to publish.'},401);
+  const body = await request.text();
+  if (body.length > 15000) return json({error:'The slideshow is too large.'},400);
+  const {slides} = JSON.parse(body);
+  const titles = new Set(['midnight','seoul','ember','glass','tide','ink']);
+  if (!Array.isArray(slides) || slides.length > 6) return json({error:'Use up to six slides.'},400);
+  const saved = [];
+  for (const slide of slides) {
+    if (!slide || !titles.has(slide.series) || typeof slide.image !== 'string' || slide.image.length > 2000) {
+      return json({error:'Each slide needs an image URL and a series.'},400);
+    }
+    let image;
+    try { image = new URL(slide.image); } catch { return json({error:'Enter a valid HTTPS image URL.'},400); }
+    if (image.protocol !== 'https:' || image.username || image.password) return json({error:'Use a public HTTPS image URL.'},400);
+    saved.push({image:image.href,series:slide.series});
+  }
+  await env.DB.batch([
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS homepage_layout (id INTEGER PRIMARY KEY, slides TEXT NOT NULL)'),
+    env.DB.prepare('INSERT INTO homepage_layout VALUES (1,?) ON CONFLICT(id) DO UPDATE SET slides=excluded.slides').bind(JSON.stringify(saved))
+  ]);
+  return json({slides:saved});
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const route = url.pathname;
     try {
+      if (route === '/api/homepage-layout' || route === '/api/creator/layout') return await homepageLayout(request,env);
       if (route === '/api/creator/session' && request.method === 'GET') {
         return json({ signedIn: await signedIn(request, env.CREATOR_PASSWORD) });
       }

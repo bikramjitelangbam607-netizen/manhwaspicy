@@ -42,6 +42,7 @@ async function showCreatorAccess(container) {
         catch (error) { logout.textContent = error.message + ' Retry sign-out'; }
       };
       editor.prepend(logout);
+      attachHomepageLayout(editor);
       return;
     }
     status.textContent = '';
