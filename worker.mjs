@@ -1,3 +1,5 @@
+import { catalogRoute } from './catalog.mjs';
+
 const cookieName = '__Host-manhwaspicy_creator';
 const lifetime = 8 * 60 * 60;
 const clock = () => Math.floor(Date.now() / 1000);
@@ -55,6 +57,11 @@ async function homepageLayout(request, env) {
   if (body.length > 15000) return json({error:'The slideshow is too large.'},400);
   const {slides} = JSON.parse(body);
   const titles = new Set(['midnight','seoul','ember','glass','tide','ink']);
+  const catalog = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='public_series'").first();
+  if (catalog) {
+    const {results} = await env.DB.prepare('SELECT id FROM public_series').all();
+    for (const entry of results) titles.add(entry.id);
+  }
   if (!Array.isArray(slides) || slides.length > 6) return json({error:'Use up to six slides.'},400);
   const saved = [];
   for (const slide of slides) {
@@ -78,6 +85,7 @@ export default {
     const url = new URL(request.url);
     const route = url.pathname;
     try {
+      if (['/api/catalog','/api/creator/catalog','/api/creator/media'].includes(route) || route.startsWith('/catalog-media/')) return await catalogRoute(request,env,{json,signedIn});
       if (route === '/api/homepage-layout' || route === '/api/creator/layout') return await homepageLayout(request,env);
       if (route === '/api/creator/session' && request.method === 'GET') {
         return json({ signedIn: await signedIn(request, env.CREATOR_PASSWORD) });

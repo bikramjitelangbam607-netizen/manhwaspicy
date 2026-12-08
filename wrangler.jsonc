@@ -8,7 +8,8 @@
     "run_worker_first": [
       "/api/*",
       "/creator.js",
-      "/creator-import.js"
+      "/creator-import.js",
+      "/catalog-media/*"
     ]
   },
   "d1_databases": [
