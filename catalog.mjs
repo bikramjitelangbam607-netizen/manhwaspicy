@@ -6,7 +6,8 @@ let initialization;
 async function schema(db) {
   initialization ??= db.batch([
     db.prepare('CREATE TABLE IF NOT EXISTS public_series (id TEXT PRIMARY KEY, document TEXT NOT NULL, updated INTEGER NOT NULL)'),
-    db.prepare('CREATE TABLE IF NOT EXISTS public_media (id TEXT NOT NULL, part INTEGER NOT NULL, total INTEGER NOT NULL, format TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,part))')
+    db.prepare('CREATE TABLE IF NOT EXISTS public_media (id TEXT NOT NULL, part INTEGER NOT NULL, total INTEGER NOT NULL, format TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,part))'),
+    db.prepare('CREATE TABLE IF NOT EXISTS removed_series (id TEXT PRIMARY KEY)')
   ]).catch(error => { initialization = undefined; throw error; });
   await initialization;
 }
@@ -43,7 +44,7 @@ export async function catalogRoute(request,env,{json,signedIn}) {
   if (!db) return json({error:'Catalog storage is unavailable.'},503);
   if (request.method === 'GET' && path === '/api/catalog') {
     await schema(db);
-    const {results} = await db.prepare('SELECT document FROM public_series ORDER BY updated DESC').all();
+    const {results} = await db.prepare('SELECT document FROM public_series WHERE id NOT IN (SELECT id FROM removed_series) ORDER BY updated DESC').all();
     return json({series:results.map(row=>JSON.parse(row.document))});
   }
   const media = path.match(mediaPath);
@@ -59,13 +60,22 @@ export async function catalogRoute(request,env,{json,signedIn}) {
     });
     return new Response(stream,{headers:{'Content-Type':results[0].format,'Cache-Control':'public,max-age=31536000,immutable','X-Content-Type-Options':'nosniff'}});
   }
-  if (request.method !== 'POST' || !['/api/creator/catalog','/api/creator/media'].includes(path)) return json({error:'Not found.'},404);
+  if (request.method !== 'POST' || !['/api/creator/catalog','/api/creator/media','/api/creator/delete-series'].includes(path)) return json({error:'Not found.'},404);
   if (request.headers.get('Origin') !== url.origin) return json({error:'Invalid request origin.'},403);
   if (!await signedIn(request,env.CREATOR_PASSWORD)) return json({error:'Sign in as creator to publish.'},401);
   const body = await request.text();
   if (body.length > 600000) return json({error:'This upload exceeds the size limit.'},413);
   const data = JSON.parse(body);
   await schema(db);
+  if (path.endsWith('/delete-series')) {
+    if (typeof data?.id !== 'string' || !idPattern.test(data.id)) return json({error:'Invalid series.'},400);
+    const result = await db.prepare('INSERT OR IGNORE INTO removed_series SELECT id FROM public_series WHERE id=?').bind(data.id).run();
+    if (!result.meta.changes) {
+      const removed = await db.prepare('SELECT id FROM removed_series WHERE id=?').bind(data.id).first();
+      if (!removed) return json({error:'Series not found.'},404);
+    }
+    return json({deleted:true});
+  }
   if (path.endsWith('/media')) {
     const {id,part,total,format,chunk} = data;
     if (!idPattern.test(id) || !Number.isInteger(part) || !Number.isInteger(total) || part<0 || part>=total ||
@@ -76,7 +86,10 @@ export async function catalogRoute(request,env,{json,signedIn}) {
   }
   const document = normalize(data);
   if (!document) return json({error:'Add a series title and at least one complete episode with a title and pages or text.'},400);
-  await db.prepare('INSERT INTO public_series VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET document=excluded.document,updated=excluded.updated')
-    .bind(document.id,JSON.stringify(document),Date.now()).run();
+  await db.batch([
+    db.prepare('INSERT INTO public_series VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET document=excluded.document,updated=excluded.updated')
+      .bind(document.id,JSON.stringify(document),Date.now()),
+    db.prepare('DELETE FROM removed_series WHERE id=?').bind(document.id)
+  ]);
   return json({series:document});
 }

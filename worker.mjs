@@ -71,7 +71,15 @@ async function homepageLayout(request, env) {
     let image;
     try { image = new URL(slide.image); } catch { return json({error:'Enter a valid HTTPS image URL.'},400); }
     if (image.protocol !== 'https:' || image.username || image.password) return json({error:'Use a public HTTPS image URL.'},400);
-    saved.push({image:image.href,series:slide.series});
+    const bounded = (value,min,max,fallback) => Number.isFinite(value)
+      ? Math.min(max,Math.max(min,Math.round(value))) : fallback;
+    saved.push({
+      image:image.href, series:slide.series,
+      height:bounded(slide.height,240,720,420),
+      fit:slide.fit === 'contain' ? 'contain' : 'cover',
+      x:bounded(slide.x,0,100,50), y:bounded(slide.y,0,100,50),
+      overlay:bounded(slide.overlay,0,90,65)
+    });
   }
   await env.DB.batch([
     env.DB.prepare('CREATE TABLE IF NOT EXISTS homepage_layout (id INTEGER PRIMARY KEY, slides TEXT NOT NULL)'),
@@ -85,7 +93,7 @@ export default {
     const url = new URL(request.url);
     const route = url.pathname;
     try {
-      if (['/api/catalog','/api/creator/catalog','/api/creator/media'].includes(route) || route.startsWith('/catalog-media/')) return await catalogRoute(request,env,{json,signedIn});
+      if (['/api/catalog','/api/creator/catalog','/api/creator/media','/api/creator/delete-series'].includes(route) || route.startsWith('/catalog-media/')) return await catalogRoute(request,env,{json,signedIn});
       if (route === '/api/homepage-layout' || route === '/api/creator/layout') return await homepageLayout(request,env);
       if (route === '/api/creator/session' && request.method === 'GET') {
         return json({ signedIn: await signedIn(request, env.CREATOR_PASSWORD) });
