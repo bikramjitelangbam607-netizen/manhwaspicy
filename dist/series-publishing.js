@@ -4,6 +4,30 @@ async function fetchPublishedSeries() {
   return (await response.json()).series;
 }
 
+async function showSeriesDelete(entry, controls) {
+  try {
+    if (!(await creatorRequest('session')).signedIn || !controls.isConnected) return;
+  } catch { return; }
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'chip delete-series';
+  button.textContent = 'Delete series';
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  button.onclick = async () => {
+    if (!confirm('Remove this series and its episodes from the public catalog?')) return;
+    button.disabled = true;
+    try {
+      await creatorRequest('delete-series',{id:entry.id});
+      const index = series.findIndex(item=>item.id===entry.id);
+      if (index !== -1) series.splice(index,1);
+      if (location.hash === '#series/' + entry.id) location.hash = 'catalog';
+    } catch (error) { status.textContent = error.message; }
+    finally { button.disabled = false; }
+  };
+  controls.append(button,status);
+}
+
 async function uploadSeriesImage(blob) {
   const id = crypto.randomUUID();
   const partSize = 240 * 1024;
