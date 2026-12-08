@@ -20,6 +20,8 @@ async function renderCreator(container) {
           <h2>Series drafts</h2>
           <button type="button" class="chip" id="new-series">New series</button>
           <ul id="series-drafts"></ul>
+          <h2>Published series</h2>
+          <ul id="published-series"></ul>
         </aside>
         <form id="creator-form">
           <h2>Series details</h2>
@@ -41,6 +43,7 @@ async function renderCreator(container) {
           <div id="draft-chapters"></div>
           <div class="creator-actions">
             <button type="submit" class="action">Save draft</button>
+            <button type="button" class="action" id="publish-series">Publish series</button>
             <button type="button" class="chip" id="delete-draft" hidden>Delete draft</button>
           </div>
           <p id="draft-message" role="status"></p>
@@ -61,6 +64,9 @@ async function renderCreator(container) {
   const dialog = get('chapter-preview');
   const deleteButton = get('delete-draft');
   let activeId;
+  let coverUrl = '';
+  let published = [];
+  const publishButton = get('publish-series');
   let cover;
   let busy = false;
   const chapterPages = new WeakMap();
@@ -80,8 +86,14 @@ async function renderCreator(container) {
 
   function renderCover() {
     coverPreview.replaceChildren();
-    removeCover.hidden = !cover;
+    removeCover.hidden = !cover && !coverUrl;
     if (cover) showLocalImage(cover, 'Series cover preview', coverPreview);
+    else if (coverUrl) {
+      const image = document.createElement('img');
+      image.src = coverUrl;
+      image.alt = 'Series cover preview';
+      coverPreview.append(image);
+    }
   }
 
   function addChapter(chapter = { title: '', text: '', images: '' }) {
@@ -140,7 +152,7 @@ async function renderCreator(container) {
     }
     for (const line of chapter.images.split('\n').map(line => line.trim()).filter(Boolean)) {
       let url;
-      try { url = new URL(line); } catch {}
+      try { url = new URL(line, location.origin); } catch {}
       if (url?.protocol !== 'https:') {
         panels.append(document.createTextNode('Skipped a page URL. Use a valid HTTPS image URL.'));
         continue;
@@ -158,6 +170,7 @@ async function renderCreator(container) {
   function openDraft(draft) {
     activeId = draft?.id;
     cover = draft?.cover;
+    coverUrl = draft?.coverUrl || '';
     form.reset();
     chapterList.replaceChildren();
     message.textContent = '';
@@ -168,6 +181,23 @@ async function renderCreator(container) {
       for (const chapter of draft.chapters) addChapter(chapter);
     }
     renderDraftList();
+    renderPublishedList();
+  }
+
+  function renderPublishedList() {
+    const list = get('published-series');
+    list.replaceChildren();
+    for (const entry of published) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'chip';
+      button.textContent = 'Edit ' + entry.title;
+      button.onclick = () => { if (!busy) openDraft(publishedDraft(entry)); };
+      item.append(button);
+      list.append(item);
+    }
+    publishButton.textContent = published.some(entry=>entry.id===activeId) ? 'Publish updates' : 'Publish series';
   }
 
   function renderDraftList() {
@@ -212,12 +242,14 @@ async function renderCreator(container) {
       return;
     }
     cover = new Blob([file], { type: creatorImageType(file.name) });
+    coverUrl = '';
     renderCover();
     message.textContent = 'Cover added. Save the draft to keep it.';
   };
   removeCover.onclick = () => {
     if (busy) return;
     cover = undefined;
+    coverUrl = '';
     renderCover();
   };
   zipInput.onchange = async () => {
@@ -248,9 +280,7 @@ async function renderCreator(container) {
       message.textContent = 'Draft deleted.';
     }
   };
-  form.onsubmit = async event => {
-    event.preventDefault();
-    if (busy) return;
+  function currentDraft() {
     const data = Object.fromEntries(new FormData(form));
     data.title = data.title.trim();
     if (!data.title) {
@@ -258,20 +288,57 @@ async function renderCreator(container) {
       form.elements.namedItem('title').focus();
       return;
     }
-    const draft = {
+    return {
       ...data,
       id: activeId || creatorId(),
       cover,
+      coverUrl,
       chapters: Array.from(chapterList.children, readChapter)
     };
-    const next = activeId ? drafts.map(entry => entry.id === activeId ? draft : entry) : [...drafts, draft];
+  }
+  function withDraft(draft) {
+    return drafts.some(entry=>entry.id===draft.id) ? drafts.map(entry=>entry.id===draft.id ? draft : entry) : [...drafts,draft];
+  }
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (busy) return;
+    const draft = currentDraft();
+    if (!draft) return;
+    const next = withDraft(draft);
     if (await persist(next)) {
       activeId = draft.id;
       deleteButton.hidden = false;
       form.elements.namedItem('title').value = draft.title;
       renderDraftList();
+      renderPublishedList();
       message.textContent = 'Draft saved in this browser.';
     }
   };
+  publishButton.onclick = async () => {
+    if (busy || !form.reportValidity()) return;
+    const draft = currentDraft();
+    if (!draft) return;
+    busy = true;
+    const controls = [...form.querySelectorAll('button,input,textarea,select')].filter(control=>!control.disabled);
+    controls.forEach(control=>control.disabled=true);
+    try {
+      const entry = await publishSeriesDraft(draft,message);
+      published = [entry,...published.filter(item=>item.id!==entry.id)];
+      const index = series.findIndex(item=>item.id===entry.id);
+      if (index === -1) series.unshift(publicCatalogEntry(entry));
+      else series[index] = publicCatalogEntry(entry);
+      await persist(withDraft(publishedDraft(entry)));
+      openDraft(publishedDraft(entry));
+      message.textContent = 'Published to the public catalog.';
+    } catch (error) { message.textContent = error.message; }
+    finally {
+      busy = false;
+      controls.forEach(control=>control.disabled=false);
+    }
+  };
   openDraft(drafts[0]);
+  fetchPublishedSeries().then(entries=>{
+    published = entries;
+    renderPublishedList();
+  }).catch(()=>{ get('published-series').textContent='Could not load published series.'; });
 }
