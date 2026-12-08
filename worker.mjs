@@ -1,0 +1,70 @@
+const cookieName = '__Host-manhwaspicy_creator';
+const lifetime = 8 * 60 * 60;
+const clock = () => Math.floor(Date.now() / 1000);
+const encoder = new TextEncoder();
+const json = (body, status = 200, headers = {}) => Response.json(body, {
+  status, headers: { 'Cache-Control': 'no-store', ...headers }
+});
+const cookie = (value, age) => `${cookieName}=${value}; Path=/; Max-Age=${age}; Secure; HttpOnly; SameSite=Strict`;
+
+async function signingKey(secret) {
+  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+
+async function signedIn(request, secret) {
+  if (!secret) return false;
+  const token = request.headers.get('Cookie')?.match(/(?:^|;\s*)__Host-manhwaspicy_creator=([^;]+)/)?.[1];
+  const match = token?.match(/^(\d{10}\.[a-f0-9-]{36})\.([a-f0-9]{64})$/);
+  if (!match || Number(match[1].split('.')[0]) <= clock()) return false;
+  const bytes = Uint8Array.from(match[2].match(/../g), pair => parseInt(pair, 16));
+  return crypto.subtle.verify('HMAC', await signingKey(secret), bytes, encoder.encode(match[1]));
+}
+
+async function login(request, env) {
+  if (!env.CREATOR_PASSWORD || !env.DB) return json({ error: 'Creator sign-in is still being configured.' }, 503);
+  const body = await request.text();
+  if (body.length > 2048) return json({ error: 'Invalid credentials.' }, 400);
+  const { username, password } = JSON.parse(body);
+  if (username !== 'MOLLYBK' || typeof password !== 'string') return json({ error: 'Invalid credentials.' }, 401);
+  const source = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const window = Math.floor(clock() / 900);
+  const attempt = await env.DB.prepare('INSERT INTO creator_attempts (subject,window,attempts) VALUES (?,?,1) ON CONFLICT(subject,window) DO UPDATE SET attempts=attempts+1 RETURNING attempts').bind(source,window).first();
+  if (attempt.attempts > 8) return json({ error: 'Too many attempts. Try again in 15 minutes.' }, 429);
+  const key = await signingKey(env.CREATOR_PASSWORD);
+  const context = encoder.encode('creator-password-check');
+  const supplied = await crypto.subtle.sign('HMAC', await signingKey(password || ' '), context);
+  if (!await crypto.subtle.verify('HMAC', key, supplied, context)) return json({ error: 'Invalid credentials.' }, 401);
+  const session = `${clock() + lifetime}.${crypto.randomUUID()}`;
+  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(session));
+  const hex = Array.from(new Uint8Array(signature), byte => byte.toString(16).padStart(2, '0')).join('');
+  return json({ signedIn: true }, 200, { 'Set-Cookie': cookie(session + '.' + hex, lifetime) });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const route = url.pathname;
+    try {
+      if (route === '/api/creator/session' && request.method === 'GET') {
+        return json({ signedIn: await signedIn(request, env.CREATOR_PASSWORD) });
+      }
+      if (request.method === 'POST' && ['/api/creator/login','/api/creator/logout'].includes(route)) {
+        if (request.headers.get('Origin') !== url.origin) return json({ error: 'Invalid request origin.' }, 403);
+        if (route.endsWith('/logout')) return json({ signedIn: false }, 200, { 'Set-Cookie': cookie('', 0) });
+        return await login(request, env);
+      }
+      if (route.startsWith('/api/')) return json({ error: 'Not found.' }, 404);
+      if (['/creator.js','/creator-import.js'].includes(route)) {
+        if (!await signedIn(request, env.CREATOR_PASSWORD)) return json({ error: 'Creator sign-in required.' }, 401);
+        const response = await env.ASSETS.fetch(request);
+        const headers = new Headers(response.headers);
+        headers.set('Cache-Control', 'private, no-store');
+        return new Response(response.body,{status:response.status,headers});
+      }
+      return env.ASSETS.fetch(request);
+    } catch (error) {
+      if (error instanceof SyntaxError) return json({ error: 'Invalid request.' }, 400);
+      return json({ error: 'Creator sign-in is temporarily unavailable.' }, 503);
+    }
+  }
+};

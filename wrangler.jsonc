@@ -1,0 +1,21 @@
+{
+  "name": "manhwaspicy",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-08",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*",
+      "/creator.js",
+      "/creator-import.js"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "manhwaspicy",
+      "database_id": "ec6b176c-937e-4c79-86ee-54234d8fffb5"
+    }
+  ]
+}
