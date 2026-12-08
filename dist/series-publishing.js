@@ -25,6 +25,15 @@ async function showSeriesDelete(entry, controls) {
     } catch (error) { status.textContent = error.message; }
     finally { button.disabled = false; }
   };
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'chip';
+  edit.textContent = 'Edit series';
+  edit.onclick = () => {
+    globalThis.requestedPublishedSeries = entry.id;
+    location.hash = 'creator';
+  };
+  controls.prepend(edit);
   controls.append(button,status);
 }
 
