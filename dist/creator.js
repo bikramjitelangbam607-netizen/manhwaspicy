@@ -336,9 +336,29 @@ async function renderCreator(container) {
       controls.forEach(control=>control.disabled=false);
     }
   };
-  openDraft(drafts[0]);
+  const requestedId = globalThis.requestedPublishedSeries;
+  globalThis.requestedPublishedSeries = undefined;
+  openDraft(requestedId ? undefined : drafts[0]);
+  if (requestedId) {
+    busy = true;
+    publishButton.disabled = true;
+    message.textContent = 'Loading the published series…';
+  }
   fetchPublishedSeries().then(entries=>{
     published = entries;
+    if (requestedId) {
+      const entry = published.find(item => item.id === requestedId);
+      if (entry) openDraft(publishedDraft(entry));
+      else message.textContent = 'This series is no longer published.';
+    }
     renderPublishedList();
-  }).catch(()=>{ get('published-series').textContent='Could not load published series.'; });
+  }).catch(()=>{
+    get('published-series').textContent = 'Could not load published series.';
+    if (requestedId) message.textContent = 'Could not open this series. Try again from its series page.';
+  }).finally(()=>{
+    if (requestedId) {
+      busy = false;
+      publishButton.disabled = false;
+    }
+  });
 }
